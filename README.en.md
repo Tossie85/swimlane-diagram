@@ -171,6 +171,10 @@ logic alone and keep the rest.
   it looks the same when loaded with `<img>` or converted to an image.
 - A white rectangle sits under the diagram, so the background is never transparent.
 - Nothing external is referenced, so a `<canvas>` stays untainted when you turn it into a PNG.
+- Shapes are a fixed size, so a node name that does not fit in three lines is cut with a trailing `…`
+  (about 48 characters, 36 for a diamond). The full text is kept in a `<title>`, so **hovering shows
+  it all**. That works when the SVG is written straight into the page (`renderTo` and friends); a
+  browser shows no tooltip for `<img src="...svg">`, so inline the SVG when the full text matters.
 
 ## Related
 

@@ -446,6 +446,343 @@ const path = require('path');
   });
 });
 
+// ---------------------------------------------------------------------------
+// 5. 開始/終了の●が、流れの端のノードに揃う
+// ---------------------------------------------------------------------------
+
+// 判定から直接●へ引く形（n7 -> n8, n7 -> end, n8 -> end）では、●の相手が2つある。
+// 先に書かれた相手（n7）に揃えると、●が n8 と同じ場所に来てしまい、重なり解消で
+// 横へ逃げて「前のノードの左肩」に出ていた（2026-11-22）。
+// 相手が複数なら、終了●は後ろのノード、開始●は前のノードに揃える。
+const BRANCH_TO_END = [
+  'swimlane',
+  'lane human "人"',
+  'lane ai "AI"',
+  'phase prepare "準備"',
+  'node s "" lane=human phase=prepare shape=startdot',
+  'node n1 "環境指定" lane=human phase=prepare',
+  'node n7 "言語指定" lane=human phase=prepare shape=decision',
+  'node n8 "言語選定" lane=human phase=prepare',
+  'node e "" lane=human phase=prepare shape=enddot',
+  's -> n1',
+  'n1 -> n7',
+  'n7 -> n8 "指定あり"',
+  'n7 -> e',
+  'n8 -> e',
+].join('\n');
+
+check('TB: 相手が複数の終了●は、いちばん後ろのノードの真下に置かれる', () => {
+  const by = boxMap(layoutOf(BRANCH_TO_END));
+  const dot = by.get('e'), last = by.get('n8'), branch = by.get('n7');
+  const center = (b) => b.x + b.w / 2;
+  assert.ok(
+    Math.abs(center(dot) - center(last)) < 1,
+    `終了●が最後のノードの真下にない: ●=${center(dot)} / n8=${center(last)}`
+  );
+  assert.ok(
+    dot.y >= last.y + last.h,
+    `終了●が最後のノードより下に無い: ●.y=${dot.y} / n8の下端=${last.y + last.h}`
+  );
+  assert.ok(dot.y > branch.y + branch.h, '終了●が分岐ノードの脇に残っている');
+});
+
+check('LR: 相手が複数の終了●は、いちばん後ろのノードの真横に置かれる', () => {
+  const by = boxMap(layoutOf('swimlane\ndirection LR\n' + BRANCH_TO_END.split('\n').slice(1).join('\n')));
+  const dot = by.get('e'), last = by.get('n8');
+  const center = (b) => b.y + b.h / 2;
+  assert.ok(
+    Math.abs(center(dot) - center(last)) < 1,
+    `終了●が最後のノードの真横にない: ●=${center(dot)} / n8=${center(last)}`
+  );
+  assert.ok(
+    dot.x >= last.x + last.w,
+    `終了●が最後のノードより右に無い: ●.x=${dot.x} / n8の右端=${last.x + last.w}`
+  );
+});
+
+check('相手が複数の開始●は、いちばん前のノードの真上に置かれる', () => {
+  // 開始●から最初のノードと、その先のノードの両方へ引いた形（s -> n1, s -> n2, n1 -> n2）。
+  const by = boxMap(layoutOf([
+    'swimlane',
+    'lane a "担当"',
+    'node s "" lane=a shape=startdot',
+    'node n1 "受け付ける" lane=a',
+    'node n2 "処理する" lane=a',
+    's -> n1',
+    's -> n2',
+    'n1 -> n2',
+  ].join('\n')));
+  const dot = by.get('s'), first = by.get('n1');
+  const center = (b) => b.x + b.w / 2;
+  assert.ok(
+    Math.abs(center(dot) - center(first)) < 1,
+    `開始●が最初のノードの真上にない: ●=${center(dot)} / n1=${center(first)}`
+  );
+  assert.ok(dot.y + dot.h <= first.y, '開始●が最初のノードより上に無い');
+});
+
+check('●が、どのノードとも重ならない', () => {
+  const lay = layoutOf(BRANCH_TO_END);
+  const dots = lay.boxes.filter(b => Swimlane.isDot(b.node.shape));
+  const nodes = lay.boxes.filter(b => !Swimlane.isDot(b.node.shape));
+  const hits = [];
+  dots.forEach(d => nodes.forEach(n => {
+    const over = !(d.x + d.w <= n.x || n.x + n.w <= d.x || d.y + d.h <= n.y || n.y + n.h <= d.y);
+    if (over) hits.push(`●(${d.node.id}) が ${n.node.id} に重なっている`);
+  }));
+  assert.deepStrictEqual(hits, [], hits.join(' / '));
+});
+
+// ---------------------------------------------------------------------------
+// 6. 線とラベルが、レーンの帯からはみ出さない
+// ---------------------------------------------------------------------------
+
+/* レーンの帯どうしは隙間なく隣接している（境界＝区切り線そのもの）。
+   横へ逃がすチャネルが「ノードの端 + 18px」固定だったため、1列しかないレーンでは
+   その18pxがちょうど帯の端と一致し、迂回する線が区切り線の上を走っていた
+   （TB で x=336、LR で y=132 — どちらも人／AI の境界そのもの）。
+   ラベルも帯からはみ出して、隣のレーンの持ち物に見えていた（2026-11-22）。 */
+
+function laneIdxOfNode(state, id) {
+  const n = state.nodes.find(q => q.id === id);
+  const lid = (n && n.laneId) || (state.lanes[0] && state.lanes[0].id);
+  return state.lanes.findIndex(l => l.id === lid);
+}
+
+/* レーンの帯は、描いた SVG から読む。
+   長いラベルがあると2周目のレイアウトで帯が広がるので、
+   computeLayout（1周目）の値と食い違うことがある。 */
+function bandsOf(svg, dir) {
+  return [...svg.matchAll(
+    /<g data-pick="lane" data-idx="(\d+)"><rect class="sl-shape" x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"/g
+  )]
+    .sort((a, b) => +a[1] - +b[1])
+    .map(m => (dir === 'TB' ? { start: +m[2], size: +m[4] } : { start: +m[3], size: +m[5] }));
+}
+
+/* 当たり判定用の経路（直角のみ）を data-idx ごとに返す */
+function hitPathsOf(svg) {
+  const m = new Map();
+  [...svg.matchAll(/<path class="sl-hit" d="([^"]+)"[^>]*data-idx="(\d+)"/g)]
+    .forEach(x => m.set(+x[2], x[1]));
+  return m;
+}
+
+function laneEscapes(code) {
+  const parsed = Swimlane.parse(code);
+  assert.strictEqual(parsed.errors.length, 0, '構文エラー: ' + JSON.stringify(parsed.errors));
+  const dir = parsed.state.direction;
+  const svg = svgOf(code);
+  const bands = bandsOf(svg, dir);
+  const hits = hitPathsOf(svg);
+  const out = [];
+  parsed.state.links.forEach((e, i) => {
+    const la = laneIdxOfNode(parsed.state, e.from);
+    const lb = laneIdxOfNode(parsed.state, e.to);
+    if (la < 0 || la !== lb || !bands[la]) return;   // またぐ接続は帯の外を通ってよい
+    const band = bands[la];
+    segmentsOf(hits.get(i) || '').forEach(([x1, y1, x2, y2]) => {
+      const vals = dir === 'TB' ? [x1, x2] : [y1, y2];
+      const lo = Math.min(...vals), hi = Math.max(...vals);
+      if (hi > band.start + band.size + 0.01 || lo < band.start - 0.01) {
+        out.push(`線 ${e.from}->${e.to} が帯(${band.start}..${band.start + band.size})の外を通る: ${lo}..${hi}`);
+      }
+    });
+  });
+  return out;
+}
+
+function labelsOutsideLanes(code) {
+  const parsed = Swimlane.parse(code);
+  const dir = parsed.state.direction;
+  const svg = svgOf(code);
+  const bands = bandsOf(svg, dir);
+  const boxes = [...svg.matchAll(
+    /<rect x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="18"[^>]*data-pick="link" data-idx="(\d+)"/g
+  )].map(m => ({ x: +m[1], y: +m[2], w: +m[3], h: 18, idx: +m[4] }));
+  const out = [];
+  boxes.forEach(b => {
+    const e = parsed.state.links[b.idx];
+    if (!e) return;
+    const idx = [
+      laneIdxOfNode(parsed.state, e.from),
+      laneIdxOfNode(parsed.state, e.to),
+    ].filter(k => k >= 0 && bands[k]);
+    if (!idx.length) return;
+    const lo = dir === 'TB' ? b.x : b.y;
+    const hi = dir === 'TB' ? b.x + b.w : b.y + b.h;
+    // どちらかのレーンの帯に丸ごと収まっていればよい
+    const fits = idx.some(k => {
+      const band = bands[k];
+      return lo >= band.start - 0.01 && hi <= band.start + band.size + 0.01;
+    });
+    if (!fits) out.push(`ラベル "${e.label}"(${e.from}->${e.to}) がどのレーンの帯にも収まらない: ${lo.toFixed(1)}..${hi.toFixed(1)}`);
+  });
+  return out;
+}
+
+['TB', 'LR'].forEach(dir => {
+  const code = [
+    'swimlane',
+    'direction ' + dir,
+    'lane human "人"',
+    'lane ai "AI"',
+    'node s "" lane=human shape=startdot',
+    'node n1 "環境指定" lane=human',
+    'node n7 "言語指定" lane=human shape=decision',
+    'node n8 "言語選定" lane=human',
+    'node e "" lane=human shape=enddot',
+    's -> n1',
+    'n1 -> n7',
+    'n7 -> n8 "指定あり"',
+    'n7 -> e "指定なし"',
+    'n8 -> e',
+  ].join('\n');
+
+  check(`${dir}: 同じレーンで完結する線が、レーンの帯からはみ出さない`, () => {
+    const hits = laneEscapes(code);
+    assert.deepStrictEqual(hits, [], hits.join(' / '));
+  });
+
+  check(`${dir}: 分岐のラベルが、レーンの帯に収まる`, () => {
+    const hits = labelsOutsideLanes(code);
+    assert.deepStrictEqual(hits, [], hits.join(' / '));
+  });
+});
+
+check('戻りの辺も、レーンの帯の中に収まる', () => {
+  // 「再見積」の戻りが、営業レーンと業務レーンの区切り線の上を走っていた
+  const hits = laneEscapes(ORDER_FLOW);
+  assert.deepStrictEqual(hits, [], hits.join(' / '));
+});
+
+['order.swim', 'order.en.swim'].forEach(name => {
+  const code = fs.readFileSync(path.join(__dirname, '..', 'examples', name), 'utf8');
+
+  check(`examples/${name} の線が、レーンの帯からはみ出さない`, () => {
+    const hits = laneEscapes(code);
+    assert.deepStrictEqual(hits, [], hits.join(' / '));
+  });
+
+  check(`examples/${name} のラベルが、レーンの帯に収まる`, () => {
+    const hits = labelsOutsideLanes(code);
+    assert.deepStrictEqual(hits, [], hits.join(' / '));
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 7. 長い分岐ラベルは、そのレーンだけ広げて収める（2パス）
+// ---------------------------------------------------------------------------
+
+/* ラベルが帯に収まらなかったときだけ、そのレーンに余白を足して引き直す。
+   収まっているうちは1周で終わるので、短いラベルの図は1pxも変わらない。 */
+
+const LONG_BRANCH = (label) => [
+  'swimlane',
+  'lane human "人"',
+  'lane ai "AI"',
+  'node n7 "言語指定" lane=human shape=decision',
+  'node n8 "言語選定" lane=human',
+  'node e "" lane=human shape=enddot',
+  'n7 -> n8 "指定あり"',
+  `n7 -> e "${label}"`,
+  'n8 -> e',
+].join('\n');
+
+function laneWidthOf(code) {
+  const svg = svgOf(code);
+  const m = [...svg.matchAll(
+    /<g data-pick="lane" data-idx="(\d+)"><rect class="sl-shape" x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"/g
+  )].find(x => +x[1] === 0);
+  assert.ok(m, 'レーンの矩形が見つからない（描画の形が変わった？）');
+  const parsed = Swimlane.parse(code);
+  return parsed.state.direction === 'TB' ? +m[4] : +m[5];
+}
+
+check('短いラベルなら、レーンは広がらない', () => {
+  const w = laneWidthOf(LONG_BRANCH('指定なし'));
+  assert.strictEqual(w, 204, `レーンが広がっている: ${w}px（ノード168 + 余白18×2 = 204 のはず）`);
+});
+
+check('長いラベルなら、そのレーンだけ広げて帯に収める', () => {
+  const code = LONG_BRANCH('ああああああああああ');   // 全角10文字
+  const w = laneWidthOf(code);
+  assert.ok(w > 204, `レーンが広がっていない: ${w}px`);
+  const hits = labelsOutsideLanes(code);
+  assert.deepStrictEqual(hits, [], hits.join(' / '));
+});
+
+check('examples の寸法は、2パスが入っても変わらない', () => {
+  // 既存の図はすべて1周目で収まる。2周目が走ると寸法が動くので、その見張り
+  ['order.swim', 'order.en.swim'].forEach(name => {
+    const code = fs.readFileSync(path.join(__dirname, '..', 'examples', name), 'utf8');
+    const r = Swimlane.render(code);
+    assert.ok(r.ok, '描けない');
+    assert.strictEqual(r.width, 772, `${name} の幅が変わった: ${r.width}`);
+  });
+});
+
+// ---------------------------------------------------------------------------
+// 8. 入りきらない文字は、ホバーで全文が読める
+// ---------------------------------------------------------------------------
+
+/* 図形の大きさは固定なので、3行に入らないノード名は「…」で切っている。
+   切った分は <title>（SVG標準のツールチップ）で全文を読めるようにする。 */
+
+function nodeTitles(svg) {
+  return [...svg.matchAll(/<g data-pick="node" data-idx="\d+"><title>([^<]*)<\/title>/g)].map(m => m[1]);
+}
+
+const NODE_CODE = (label, shape) => [
+  'swimlane',
+  'lane a "担当"',
+  `node n1 "${label}" lane=a${shape ? ' shape=' + shape : ''}`,
+  'node n2 "次" lane=a',
+  'n1 -> n2',
+].join('\n');
+
+check('3行に収まる名前には、ホバーの全文を付けない', () => {
+  // 全角24文字 = 半角48幅 = 16幅 × 3行 でちょうど収まる
+  const svg = svgOf(NODE_CODE('あ'.repeat(24)));
+  assert.deepStrictEqual(nodeTitles(svg), [], '切れていないのに <title> が付いている');
+});
+
+check('切れた名前には、ホバーで全文が出る', () => {
+  const label = 'あ'.repeat(25);
+  const svg = svgOf(NODE_CODE(label));
+  assert.ok(svg.includes('…'), '図の中で「…」に切られていない（前提が崩れた）');
+  assert.deepStrictEqual(nodeTitles(svg), [label], 'ホバーの全文が合わない');
+});
+
+check('ひし形も、切れたら全文が出る', () => {
+  const label = 'あ'.repeat(20);                        // ひし形は1行12幅 × 3行
+  assert.deepStrictEqual(nodeTitles(svgOf(NODE_CODE(label, 'decision'))), [label]);
+  assert.deepStrictEqual(nodeTitles(svgOf(NODE_CODE('あ'.repeat(18), 'decision'))), []);
+});
+
+check('ホバーの全文は、<title> の最初の子として入る', () => {
+  // <title> が <g> の先頭に無いと、ブラウザがツールチップを出さないことがある
+  const svg = svgOf(NODE_CODE('あ'.repeat(30)));
+  assert.ok(
+    /<g data-pick="node" data-idx="\d+"><title>/.test(svg),
+    '<title> が <g> の直後に無い'
+  );
+});
+
+check('ホバーの全文も、記号をエスケープして出す', () => {
+  const label = '<&>'.repeat(20);
+  const svg = svgOf(NODE_CODE(label));
+  assert.ok(svg.includes('<title>' + '&lt;&amp;&gt;'.repeat(20) + '</title>'), 'エスケープされていない');
+  assert.ok(!/<title>[^<]*<(?!\/title>)/.test(svg), '素の < が <title> の中に残っている');
+});
+
+check('examples には、ホバーの全文が出ない（どれも切れていない）', () => {
+  ['order.swim', 'order.en.swim'].forEach(name => {
+    const code = fs.readFileSync(path.join(__dirname, '..', 'examples', name), 'utf8');
+    assert.deepStrictEqual(nodeTitles(svgOf(code)), [], `${name} に <title> が出ている`);
+  });
+});
+
 if (failed) {
   console.error(`\n${failed} test(s) failed.`);
   process.exit(1);
