@@ -206,6 +206,105 @@ check('既存の examples/order.swim で、下の余白が縮んでいる', () =
     '最後の●の下に ' + (lay.height - last) + 'px 空いている（直す前は 83px）');
 });
 
+/* ---------------------------------------------------------------------------
+   フェーズを1つおきに沈める（1.5.0）
+
+   フェーズ名は端の列にしか出ないので、帯が続くと何番目か数えることになっていた。
+   レーンの色を計算して暗くするのではなく、黒い膜をごく薄く敷く。色名や rgb() で
+   書かれた色はエンジン側で RGB が分からず、明度を計算できないため。
+--------------------------------------------------------------------------- */
+
+const svgOf = (src) => {
+  const r = Swimlane.render(src);
+  assert.ok(r.ok, '描けること: ' + (r.errors || []).join(' / '));
+  return r.svg;
+};
+
+function stripesOf(svg) {
+  return [...svg.matchAll(
+    /<rect class="sl-phase-stripe" x="([-\d.]+)" y="([-\d.]+)" width="([\d.]+)" height="([\d.]+)"[^>]*fill-opacity="([\d.]+)"[^>]*>/g
+  )].map((m) => ({ x: +m[1], y: +m[2], w: +m[3], h: +m[4], opacity: +m[5] }));
+}
+
+const phasesCode = (dir, n) => [
+  'swimlane',
+  'direction ' + dir,
+  'lane a "担当"',
+  ...Array.from({ length: n }, (_, i) => `phase p${i + 1} "第${i + 1}"`),
+  ...Array.from({ length: n }, (_, i) => `node n${i + 1} "作業${i + 1}" lane=a phase=p${i + 1}`),
+].join('\n');
+
+check('フェーズが1つなら、縞は出ない', () => {
+  assert.deepStrictEqual(stripesOf(svgOf(phasesCode('TB', 1))), []);
+});
+
+check('フェーズを使わない図にも、縞は出ない', () => {
+  const svg = svgOf(['swimlane', 'lane a "担当"', 'node n1 "x" lane=a'].join('\n'));
+  assert.deepStrictEqual(stripesOf(svg), []);
+});
+
+[['TB', 2, 1], ['TB', 3, 1], ['TB', 4, 2], ['TB', 5, 2], ['LR', 4, 2]].forEach(([dir, n, want]) => {
+  check(`${dir}: フェーズ${n}つなら、縞は${want}本（2つめ・4つめ…）`, () => {
+    assert.strictEqual(stripesOf(svgOf(phasesCode(dir, n))).length, want);
+  });
+});
+
+check('縞の濃さは、図の印象を変えない薄さに留める', () => {
+  stripesOf(svgOf(phasesCode('TB', 4))).forEach((r) => {
+    assert.ok(r.opacity > 0 && r.opacity <= 0.05, `濃すぎる/薄すぎる: ${r.opacity}`);
+  });
+});
+
+check('縞はクリック判定を奪わない', () => {
+  // 膜が図形の上に乗るので、pointer-events を切っていないと図形を選べなくなる
+  const svg = svgOf(phasesCode('TB', 2));
+  const m = svg.match(/<rect class="sl-phase-stripe"[^>]*>/);
+  assert.ok(m, '縞が見つからない');
+  assert.ok(m[0].includes('pointer-events="none"'), m[0]);
+});
+
+check('TB: 縞はレーン名・フェーズ名の列に掛からない', () => {
+  const code = phasesCode('TB', 2);
+  const lay = layoutOf(code);
+  stripesOf(svgOf(code)).forEach((r) => {
+    assert.ok(r.x >= lay.laneBands[0].start - 0.01,
+      `フェーズ名の列まで塗っている: x=${r.x} / レーンの先頭=${lay.laneBands[0].start}`);
+    assert.ok(r.y > 0, `レーン名の帯まで塗っている: y=${r.y}`);
+  });
+});
+
+check('LR: 縞はレーン名・フェーズ名の列に掛からない', () => {
+  const code = phasesCode('LR', 2);
+  const lay = layoutOf(code);
+  stripesOf(svgOf(code)).forEach((r) => {
+    assert.ok(r.y >= lay.laneBands[0].start - 0.01,
+      `フェーズ名の帯まで塗っている: y=${r.y} / レーンの先頭=${lay.laneBands[0].start}`);
+    assert.ok(r.x > 0, `レーン名の列まで塗っている: x=${r.x}`);
+  });
+});
+
+check('縞の切れ目が、フェーズの境目の線と揃う', () => {
+  // 帯と帯の隙間を塗り残すと、縞の端と境目の線がずれて見える
+  const code = phasesCode('TB', 4);
+  const lay = layoutOf(code);
+  const stripes = stripesOf(svgOf(code));
+  stripes.forEach((r) => {
+    const j = lay.phaseBands.findIndex((pb) => Math.abs(pb.start - r.y) < 0.01);
+    assert.ok(j > 0, `縞の先頭が帯の先頭と合っていない: y=${r.y}`);
+    const next = lay.phaseBands[j + 1];
+    const want = next ? next.start : lay.height;
+    assert.ok(Math.abs(r.y + r.h - want) < 0.01,
+      `縞の末尾が次の帯の先頭と合っていない: ${r.y + r.h} / ${want}`);
+  });
+});
+
+check('縞は図形より先に描き、図形を覆わない', () => {
+  const svg = svgOf(phasesCode('TB', 2));
+  assert.ok(svg.indexOf('sl-phase-stripe') < svg.indexOf('data-pick="node"'),
+    '縞がノードより後に描かれている');
+});
+
+
 if (failed) {
   console.error('\n' + failed + ' test(s) failed.');
   process.exit(1);

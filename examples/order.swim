@@ -2,9 +2,9 @@ swimlane
     title "受注から入金までの流れ"
     direction TB
 
-    lane sales "営業" #FFF1E0
-    lane back "業務" #E6EFFC
-    lane ware "倉庫" #E7F6EC
+    lane sales "営業" color=#FFF1E0
+    lane back "業務" color=#E6EFFC
+    lane ware "倉庫" color=#E7F6EC
 
     phase p1 "受付"
     phase p2 "出荷"

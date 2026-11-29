@@ -259,6 +259,108 @@ check('太い矢じりは、細い矢じりより大きい', () => {
   });
 });
 
+/* ---------------------------------------------------------------------------
+   色の書き方（1.5.0）
+
+   lane は昔「末尾に16進」だけだった。node / link と同じ `color=` を足し、
+   あわせて CSS の色名も受け付ける。読んだ形のまま書き戻すので、既存の .swim は
+   GUI で開いて保存しても lane 行が書き換わらない。
+   検証はこのとき入れたもので、それまでは `color=javascript:alert(1)` のような値も
+   素通りして SVG の属性に入っていた。
+--------------------------------------------------------------------------- */
+
+const laneCode = (tail) => ['swimlane', 'lane a "担当"' + tail, 'node n1 "A" lane=a'].join('\n');
+const laneLineOf = (code) => {
+  const r = Swimlane.parse(code);
+  assert.deepStrictEqual(r.errors, [], '構文エラー: ' + JSON.stringify(r.errors));
+  return Swimlane.generate(r.state).split('\n').map((l) => l.trim()).find((l) => l.startsWith('lane '));
+};
+
+check('lane: 末尾の16進は、そのままの形で書き戻す', () => {
+  assert.strictEqual(laneLineOf(laneCode(' #FFCC33')), 'lane a "担当" #FFCC33');
+});
+
+check('lane: color= で書いた16進は、color= のまま書き戻す', () => {
+  assert.strictEqual(laneLineOf(laneCode(' color=#FFCC33')), 'lane a "担当" color=#FFCC33');
+});
+
+check('lane: color= で色名を指定できる', () => {
+  const r = Swimlane.parse(laneCode(' color=tomato'));
+  assert.deepStrictEqual(r.errors, []);
+  assert.strictEqual(r.state.lanes[0].color, 'tomato');
+  assert.strictEqual(laneLineOf(laneCode(' color=tomato')), 'lane a "担当" color=tomato');
+});
+
+check('lane: 色名の大文字小文字は問わない（小文字に揃う）', () => {
+  assert.strictEqual(Swimlane.parse(laneCode(' color=ToMaTo')).state.lanes[0].color, 'tomato');
+});
+
+check('lane: 色名はそのまま SVG に入る（ブラウザが解釈する）', () => {
+  const r = Swimlane.render(laneCode(' color=tomato'));
+  assert.ok(r.ok, '描けない: ' + (r.errors || []).join(' / '));
+  assert.ok(/data-pick="lane" data-idx="0"><rect class="sl-shape"[^>]*fill="tomato"/.test(r.svg),
+    'レーンの塗りが tomato になっていない');
+});
+
+check('lane: colorForm が無い state は、16進も色名も color= で書き戻す', () => {
+  // GUI が組み立てた state には colorForm が無い。標準の形（color=）で出す
+  const hex = Swimlane.generate({
+    title: '', direction: 'TB', lanes: [{ id: 'a', label: '担当', color: '#FFCC33' }],
+    phases: [], nodes: [], links: [],
+  });
+  assert.ok(hex.includes('lane a "担当" color=#FFCC33'), hex);
+  const named = Swimlane.generate({
+    title: '', direction: 'TB', lanes: [{ id: 'a', label: '担当', color: 'tomato' }],
+    phases: [], nodes: [], links: [],
+  });
+  assert.ok(named.includes('lane a "担当" color=tomato'), named);
+  // 書き戻したものを読み直しても色が残る（往復）
+  assert.strictEqual(Swimlane.parse(hex).state.lanes[0].color, '#FFCC33');
+  assert.strictEqual(Swimlane.parse(named).state.lanes[0].color, 'tomato');
+});
+
+check('lane: 昔の形で読んだレーンだけは、末尾の16進のまま書き戻す', () => {
+  const code = ['swimlane', 'lane a "担当" #FFCC33'].join('\n');
+  const state = Swimlane.parse(code).state;
+  assert.strictEqual(state.lanes[0].colorForm, 'bare');
+  assert.ok(Swimlane.generate(state).includes('lane a "担当" #FFCC33'), Swimlane.generate(state));
+});
+
+['#F60', '#FF6600', '#FF6600CC', 'tomato', 'rebeccapurple', 'transparent',
+ 'rgb(255,102,0)', 'hsl(24,100%,50%)'].forEach((v) => {
+  check('色として受け付ける: ' + v, () => {
+    const r = Swimlane.parse(['swimlane', 'lane a "担当"', 'node n1 "A" lane=a color=' + v].join('\n'));
+    assert.deepStrictEqual(r.errors, []);
+    assert.strictEqual(r.state.nodes[0].color, /^[A-Za-z]/.test(v) ? v.toLowerCase() : v);
+  });
+});
+
+['nosuchcolor', 'javascript:alert(1)', '#12', 'url(#x)'].forEach((v) => {
+  check('色として断る: ' + v, () => {
+    const r = Swimlane.parse(['swimlane', 'lane a "担当"', 'node n1 "A" lane=a color=' + v].join('\n'));
+    assert.ok(r.errors.some((e) => e.includes('色として読めません')),
+      '断っていない: ' + JSON.stringify(r.errors));
+    assert.ok(r.errors.some((e) => e.startsWith('3行目')), '行番号が付いていない: ' + JSON.stringify(r.errors));
+  });
+});
+
+check('接続の色も同じ規則で見る', () => {
+  const ok = Swimlane.parse(['swimlane', 'lane a "担当"', 'node n1 "A" lane=a', 'node n2 "B" lane=a',
+    'n1 -> n2 color=crimson'].join('\n'));
+  assert.deepStrictEqual(ok.errors, []);
+  assert.strictEqual(ok.state.links[0].color, 'crimson');
+  const ng = Swimlane.parse(['swimlane', 'lane a "担当"', 'node n1 "A" lane=a', 'node n2 "B" lane=a',
+    'n1 -> n2 color=zzz'].join('\n'));
+  assert.ok(ng.errors.some((e) => e.includes('色として読めません')), JSON.stringify(ng.errors));
+});
+
+check('lane の末尾16進は、昔からの書き方なので検証しない', () => {
+  // 位置指定の16進は 1.4.1 以前からあり、ここで弾くと既存の図が描けなくなる
+  const r = Swimlane.parse(laneCode(' #12345'));
+  assert.deepStrictEqual(r.errors, []);
+});
+
+
 if (failed) {
   console.error('\n' + failed + ' test(s) failed.');
   process.exit(1);

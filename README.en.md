@@ -14,9 +14,9 @@ swimlane
     title "From order to payment"
     direction TB
 
-    lane sales "Sales" #FFF1E0
-    lane back "Back office" #E6EFFC
-    lane ware "Warehouse" #E7F6EC
+    lane sales "Sales" color=#FFF1E0
+    lane back "Back office" color=#E6EFFC
+    lane ware "Warehouse" color=#E7F6EC
 
     phase p1 "Intake"
     phase p2 "Fulfillment"
@@ -68,11 +68,11 @@ npm install swimlane-diagram
 ```
 
 ```html
-<script src="https://cdn.jsdelivr.net/npm/swimlane-diagram@1.4.1/swimlane.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/swimlane-diagram@1.5.0/swimlane.js"></script>
 ```
 
 You can also drop [swimlane.js](swimlane.js) from this repository onto your own server.
-**Pin the version** when you load it from a CDN (without `@1.4.1`, your diagram may look different
+**Pin the version** when you load it from a CDN (without `@1.5.0`, your diagram may look different
 once the next release lands).
 
 ### Browser
@@ -112,7 +112,8 @@ The first line is `swimlane`. Anything from `#` to the end of a line is a commen
 |---|---|
 | `title "Order flow"` | Title of the diagram (optional) |
 | `direction TB` | Flow direction: `TB` (vertical) or `LR` (horizontal). `TB` by default |
-| `lane sales "Sales" #FFF1E0` | A lane (who does it). The trailing color is optional |
+| `lane sales "Sales" color=#FFF1E0` | A lane (who does it). `color=` is optional |
+| `lane sales "Sales" #FFF1E0` | The same, in the older form without `color=` |
 | `phase p1 "Intake"` | A phase (when it happens). Leave phases out for a lane-only diagram |
 | `node n1 "Send a quote" lane=sales phase=p1` | A node. `lane` and `phase` decide where it sits |
 | `n1 -> n2 "label"` | A link (solid). The label is optional |
@@ -133,13 +134,33 @@ Attributes a node can take:
 |---|---|
 | `lane=` / `phase=` | Lane id / phase id |
 | `shape=` | `process` (default, rectangle) / `start` / `end` (rounded) / `decision` (diamond) / `io` (parallelogram) / `startdot` (●) / `enddot` (◉) |
-| `color=` | `#RRGGBB`. Fill color of the node |
+| `color=` | A color. Fill of the node |
 
 Attributes a link can take:
 
 | Attribute | Values |
 |---|---|
-| `color=` | `#RRGGBB`. Color of the line and its arrowhead, and of the label box border. `#42506B` by default |
+| `color=` | A color. The line and its arrowhead, and the label box border. `#42506B` by default |
+
+### Writing colors
+
+`color=` takes one of three forms, the same for lanes, nodes and links.
+
+| Form | Example |
+|---|---|
+| Hex | `#F60` / `#FF6600` / `#FF6600CC` (3, 4, 6 or 8 digits) |
+| Name | `tomato` / `rebeccapurple` (the 147 CSS color names plus `transparent`; case does not matter) |
+| Function | `rgb(255,102,0)` / `hsl(24,100%,50%)` — write them **without spaces** |
+
+Anything else is an error, reported with its line number.
+
+**`color=` is the form to use.** A lane also reads the older one with a `#` hex at the end
+(`lane sales "Sales" #FFF1E0`), kept for compatibility — and **that form reads hex only**.
+`lane sales "Sales" red`, without `color=`, is not read as a color. Use `color=` for names.
+
+`generate()` (the GUI editor) writes the `color=` form. Only a lane that was read in the older form
+is written back in that form, so existing `.swim` files are left alone.
+A lane's `color=#FFF1E0` also reads as a color on versions before 1.5.0 (color names need 1.5.0).
 
 Values are read as whitespace-separated tokens, so a value itself cannot contain a space.
 
@@ -169,6 +190,10 @@ logic alone and keep the rest.
 
 - No external CSS and no web fonts. Colors and typefaces are written into the SVG as attributes, so
   it looks the same when loaded with `<img>` or converted to an image.
+- With two or more phases, **every other band is nudged very slightly darker** (black at 2.5%),
+  so you do not have to count bands to tell which phase you are looking at — the phase names
+  only appear in the edge column. It is an overlay rather than a computed shade, so lanes
+  given a color name or `rgb()` are nudged by just as much.
 - A white rectangle sits under the diagram, so the background is never transparent.
 - Nothing external is referenced, so a `<canvas>` stays untainted when you turn it into a PNG.
 - Shapes are a fixed size, so a node name that does not fit in three lines is cut with a trailing `…`
@@ -190,7 +215,7 @@ logic alone and keep the rest.
 npm test
 ```
 
-109 checks run. They cover which side of a node a line leaves from and enters (out on the right and
+165 checks run. They cover which side of a node a line leaves from and enters (out on the right and
 bottom, in on the left and top), headers fitting inside their bands, phase bands keeping their
 inner padding, labels never being crossed by
 another line, crossings being distinguishable from merges — **properties that decide whether a

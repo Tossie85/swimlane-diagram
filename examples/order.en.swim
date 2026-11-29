@@ -2,9 +2,9 @@ swimlane
     title "From order to payment"
     direction TB
 
-    lane sales "Sales" #FFF1E0
-    lane back "Back office" #E6EFFC
-    lane ware "Warehouse" #E7F6EC
+    lane sales "Sales" color=#FFF1E0
+    lane back "Back office" color=#E6EFFC
+    lane ware "Warehouse" color=#E7F6EC
 
     phase p1 "Intake"
     phase p2 "Fulfillment"

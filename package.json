@@ -1,6 +1,6 @@
 {
   "name": "swimlane-diagram",
-  "version": "1.4.1",
+  "version": "1.5.0",
   "description": "Render swimlane (cross-functional) flowcharts as SVG from a small plain-text format. Zero dependencies, single file, works in the browser and in Node.",
   "keywords": [
     "swimlane",
