@@ -51,6 +51,17 @@ function sideOf(box, px, py) {
   return '?';
 }
 
+// ひし形の線は、外側の四角ではなく斜めの辺に付く。辺の上にあることを確かめてから、
+// 「どの角の側から出入りしたか」を見るために、線の向きに沿って外側の四角へ戻す。
+// 辺から離れていれば戻さないので、下の sideOf が '?' になる。
+function toRim(box, [px, py], vertical) {
+  if (box.node.shape !== 'decision') return [px, py];
+  const cx = box.x + box.w / 2, cy = box.y + box.h / 2;
+  const onEdge = Math.abs(Math.abs(px - cx) / (box.w / 2) + Math.abs(py - cy) / (box.h / 2) - 1) < 0.02;
+  if (!onEdge) return [cx, cy];
+  return vertical ? [px, py < cy ? box.y : box.y + box.h] : [px < cx ? box.x : box.x + box.w, py];
+}
+
 // 図を描いて、ノードごとに「出力の根元」と「入力の矢先」を集める
 function portsOf(code) {
   const { state, errors } = Swimlane.parse(code);
@@ -76,8 +87,10 @@ function portsOf(code) {
     const segs = segmentsOf(m[1]);
     const first = segs[0], last = segs[segs.length - 1];
     const link = `${e.from}→${e.to}`;
-    push(e.from, { kind: 'out', side: sideOf(a, first[0], first[1]), x: first[0], y: first[1], link });
-    push(e.to, { kind: 'in', side: sideOf(b, last[2], last[3]), x: last[2], y: last[3], link });
+    const [ox, oy] = toRim(a, [first[0], first[1]], first[0] === first[2]);
+    const [ix, iy] = toRim(b, [last[2], last[3]], last[0] === last[2]);
+    push(e.from, { kind: 'out', side: sideOf(a, ox, oy), x: ox, y: oy, link });
+    push(e.to, { kind: 'in', side: sideOf(b, ix, iy), x: ix, y: iy, link });
   }
   return { state, lay, ports };
 }
