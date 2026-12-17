@@ -2692,7 +2692,7 @@ function renderTo(target, code){
 }
 
 return {
-  VERSION: '1.5.1',
+  VERSION: '1.5.2',
   SHAPES,
   LINK_STYLES,
   LINK_COLOR,
