@@ -32,7 +32,7 @@
   ],
   "scripts": {
     "example": "node build/make-example.js",
-    "test": "node test/meta.test.js && node test/port-rule.test.js && node test/header-fit.test.js && node test/readability.test.js && node test/roundtrip.test.js && node test/phase-band.test.js"
+    "test": "node test/meta.test.js && node test/port-rule.test.js && node test/header-fit.test.js && node test/readability.test.js && node test/roundtrip.test.js && node test/phase-band.test.js && node test/dots-and-tracks.test.js"
   },
   "engines": {
     "node": ">=14"
